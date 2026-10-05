@@ -9,9 +9,27 @@ module RuboCop
 
           callback.match?(
             /
-            ^(before|after|around)
-            _.*
-            (action|validation|create|update|save|destroy|commit|rollback)$
+              ^(before|after|around)
+              _.*
+              (
+                action|
+                validation|
+                create|
+                update|
+                save|
+                destroy|
+                commit|
+                rollback|
+                initialize|
+                find|
+                touch|
+                enqueue|
+                perform|
+                deliver|
+                (un)?subscribe|
+                processing|
+                reset
+              )$
             /x
           )
         end

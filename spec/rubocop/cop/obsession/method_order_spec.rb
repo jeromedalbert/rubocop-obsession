@@ -99,7 +99,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
         expect_offense(<<~RUBY)
           class Foo
             before_validation :method_a
-            after_save :method_b
+            after_save -> { method_b }
 
             def my_public_method
               method_c
@@ -117,7 +117,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
         expect_correction(<<~RUBY)
           class Foo
             before_validation :method_a
-            after_save :method_b
+            after_save -> { method_b }
 
             def my_public_method
               method_c

@@ -170,7 +170,14 @@ module RuboCop
         PATTERN
 
         def_node_matcher :on_callback, <<~PATTERN
-          (send _ $_ (sym $_) ...)
+          (send
+            _ $_
+            {
+              (sym $_)
+              (block (send nil? :lambda) _ (send nil? $_ ...))
+            }
+            ...
+          )
         PATTERN
 
         def_node_matcher :on_included, <<~PATTERN

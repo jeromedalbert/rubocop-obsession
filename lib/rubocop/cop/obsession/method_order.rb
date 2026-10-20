@@ -165,7 +165,7 @@ module RuboCop
 
         MSG = 'Method `%<after>s` should appear below `%<previous>s`.'
 
-        def_node_search :private_nodes, <<~PATTERN
+        def_node_matcher :private_node?, <<~PATTERN
           (send nil? {:private :protected})
         PATTERN
 
@@ -202,6 +202,7 @@ module RuboCop
 
         def on_class(class_node)
           @class_node = class_node
+          @called_methods = nil
           find_private_node || return
           build_methods || return
 
@@ -218,13 +219,17 @@ module RuboCop
         private
 
         def find_private_node
-          private_nodes = private_nodes(@class_node).to_a
+          private_nodes = class_body_children.select { |node| private_node?(node) }
           return nil if private_nodes.empty?
 
           visibilities = private_nodes.map(&:method_name)
           @ignore_protected = visibilities.include?(:protected) && visibilities.include?(:private)
 
           @private_node = private_nodes.find { |node| !ignore_visibility?(node.method_name) }
+        end
+
+        def class_body_children
+          @class_node.body&.children || []
         end
 
         def ignore_visibility?(visibility)
@@ -240,9 +245,9 @@ module RuboCop
 
         def build_methods
           @methods = {}
-          return false if @class_node&.body&.type != :begin
+          return false if @class_node.body&.type != :begin
 
-          @class_node.body.children.each do |child|
+          class_body_children.each do |child|
             @methods[child.method_name] = child if child.def_type?
           end
 
@@ -271,7 +276,7 @@ module RuboCop
         def build_callback_methods
           @callback_methods = []
 
-          @class_node.body.children.each do |node|
+          class_body_children.each do |node|
             add_callback_methods(node)
 
             on_included(node) { |body| body&.each_node { |node| add_callback_methods(node) } }
@@ -323,11 +328,12 @@ module RuboCop
           next_names =
             node.children.flat_map { |child| top_to_bottom_ordered_private_methods(child) }
 
-          common_methods =
-            (style == :drill_down) ? [] : next_names.tally.select { |_, size| size > 1 }.keys
-          unique_methods = next_names - common_methods
+          if style == :step_down
+            common_methods = next_names.tally.select { |_, size| size > 1 }.keys
+            next_names = next_names - common_methods + common_methods
+          end
 
-          ([method_name] + unique_methods + common_methods).compact.uniq
+          ([method_name] + next_names).compact.uniq
         end
 
         def should_ignore?(ast_node)

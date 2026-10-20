@@ -179,7 +179,9 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
               base.before_validation :method_c
             end
 
-            def my_public_method; method_d; end
+            def my_public_method
+              method_d
+            end
 
             private
 
@@ -204,7 +206,9 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
               base.before_validation :method_c
             end
 
-            def my_public_method; method_d; end
+            def my_public_method
+              method_d
+            end
 
             private
 
@@ -212,6 +216,116 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
             def method_b; end
             def method_c; end
             def method_d; end
+          end
+        RUBY
+      end
+    end
+
+    context 'when there are multiple classes' do
+      it 'checks them independently' do
+        expect_offense(<<~RUBY)
+          class Foo
+            before_validation :method_a
+
+            def perform
+              method_b
+            end
+
+            private
+
+            def method_b; end
+            def method_a; method_b; end
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Method `method_a` should appear below `private`.
+          end
+
+          class Bar
+            before_validation :method_c
+
+            def perform
+              method_d
+            end
+
+            private
+
+            def method_d; end
+            def method_c; method_d; end
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Method `method_c` should appear below `private`.
+          end
+        RUBY
+
+        expect_correction(<<~RUBY)
+          class Foo
+            before_validation :method_a
+
+            def perform
+              method_b
+            end
+
+            private
+
+            def method_a; method_b; end
+            def method_b; end
+          end
+
+          class Bar
+            before_validation :method_c
+
+            def perform
+              method_d
+            end
+
+            private
+
+            def method_c; method_d; end
+            def method_d; end
+          end
+        RUBY
+      end
+    end
+
+    context 'when there are multiple private sections with different nesting levels' do
+      it 'autocorrects below the correct one' do
+        expect_offense(<<~RUBY)
+          class Foo
+            class Bar
+              private
+            end
+
+            def perform
+              method_a
+            end
+
+            private
+
+            def method_b; end
+            def method_a; method_b; end
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Method `method_a` should appear below `private`.
+          end
+        RUBY
+
+        expect_correction(<<~RUBY)
+          class Foo
+            class Bar
+              private
+            end
+
+            def perform
+              method_a
+            end
+
+            private
+
+            def method_a; method_b; end
+            def method_b; end
+          end
+        RUBY
+      end
+    end
+
+    context 'when class is empty' do
+      it 'does not not error out' do
+        expect_no_offenses(<<~RUBY)
+          class Error < StandardError
           end
         RUBY
       end

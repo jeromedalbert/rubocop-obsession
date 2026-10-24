@@ -202,7 +202,6 @@ module RuboCop
 
         def on_class(class_node)
           @class_node = class_node
-          @called_methods = nil
           find_private_node || return
           build_methods || return
 
@@ -257,11 +256,13 @@ module RuboCop
         def build_ordered_private_methods
           if style == :alphabetical
             @ordered_private_methods = alphabetically_ordered_private_methods
-          else
-            build_callback_methods
-            build_method_call_tree
-            @ordered_private_methods = top_to_bottom_ordered_private_methods(@method_call_tree)
+            return
           end
+
+          build_callback_methods
+          build_called_methods
+          build_method_call_tree
+          @ordered_private_methods = top_to_bottom_ordered_private_methods(@method_call_tree)
         end
 
         def alphabetically_ordered_private_methods
@@ -291,17 +292,38 @@ module RuboCop
           end
         end
 
+        def build_called_methods
+          @called_methods = {}
+
+          @methods.values.each do |method|
+            called_methods = method_calls(method).filter_map { |method_name| @methods[method_name] }
+            @called_methods[method] = called_methods
+          end
+        end
+
         def build_method_call_tree
-          methods = (@callback_methods + @methods.values).uniq
+          methods = (@callback_methods + root_methods).uniq
 
           @method_call_tree =
             Node.new(value: nil, children: methods.map { |method| method_call_tree(method) })
         end
 
+        def root_methods
+          all_called_methods = @called_methods.values.flatten.uniq
+
+          @methods.values.select do |method|
+            unorderable_method = ignore_visibility?(node_visibility(method))
+            uncalled_caller_method =
+              !all_called_methods.include?(method) && @called_methods[method].any?
+
+            unorderable_method || uncalled_caller_method
+          end
+        end
+
         def method_call_tree(method_node, seen_method_calls = Set.new)
           method_name = method_node.method_name
           return nil if seen_method_calls.include?(method_name)
-          called_methods = find_called_methods(method_node)
+          called_methods = @called_methods[method_node]
           return Node.new(value: method_node, children: []) if called_methods.empty?
 
           children =
@@ -310,16 +332,6 @@ module RuboCop
             end
 
           Node.new(value: method_node, children: children)
-        end
-
-        def find_called_methods(method_node)
-          called_methods =
-            method_calls(method_node).filter_map { |method_call| @methods[method_call] }
-
-          @called_methods ||= Set.new(@callback_methods)
-          @called_methods += called_methods
-
-          called_methods
         end
 
         def top_to_bottom_ordered_private_methods(node)
@@ -337,8 +349,7 @@ module RuboCop
         end
 
         def should_ignore?(ast_node)
-          ast_node.nil? || ignore_visibility?(node_visibility(ast_node)) ||
-            !@called_methods.include?(ast_node)
+          ast_node.nil? || ignore_visibility?(node_visibility(ast_node))
         end
 
         def build_private_methods

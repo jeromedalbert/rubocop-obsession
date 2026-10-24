@@ -330,6 +330,39 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
         RUBY
       end
     end
+
+    context 'when a private caller method is not called anywhere' do
+      it 'orders the caller before its callees' do
+        expect_offense(<<~RUBY)
+          class Foo
+            def perform
+              method_a
+            end
+
+            private
+
+            def method_a; end
+            def method_c; end
+            def method_b; method_c; end
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Method `method_b` should appear below `method_a`.
+          end
+        RUBY
+
+        expect_correction(<<~RUBY)
+          class Foo
+            def perform
+              method_a
+            end
+
+            private
+
+            def method_a; end
+            def method_b; method_c; end
+            def method_c; end
+          end
+        RUBY
+      end
+    end
   end
 
   context 'when enforced style is step_down' do

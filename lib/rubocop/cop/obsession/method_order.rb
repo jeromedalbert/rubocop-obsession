@@ -169,7 +169,7 @@ module RuboCop
           (send nil? {:private :protected})
         PATTERN
 
-        def_node_matcher :on_callback, <<~PATTERN
+        def_node_matcher :on_rails_callback, <<~PATTERN
           (send
             _ $_
             {
@@ -180,11 +180,22 @@ module RuboCop
           )
         PATTERN
 
-        def_node_matcher :on_included, <<~PATTERN
+        def_node_matcher :on_rails_included, <<~PATTERN
           {
             (block (send nil? :included) _ $_)
             (defs self :included _ $_)
           }
+        PATTERN
+
+        def_node_matcher :on_rails_macro_options, <<~PATTERN
+          (send nil? #rails_macro? ... $(hash <(pair (sym {:if :unless :with}) ...) ...>))
+        PATTERN
+
+        def_node_matcher :on_rails_macro_option_reference, <<~PATTERN
+          (pair (sym {:if :unless :with}) {
+            (sym $_)
+            (block (send nil? :lambda) _ $_)
+          })
         PATTERN
 
         def_node_search :method_calls, <<~PATTERN
@@ -280,14 +291,31 @@ module RuboCop
           class_body_children.each do |node|
             add_callback_methods(node)
 
-            on_included(node) { |body| body&.each_node { |node| add_callback_methods(node) } }
+            on_rails_included(node) { |body| body&.each_node { |node| add_callback_methods(node) } }
           end
         end
 
         def add_callback_methods(node)
-          on_callback(node) do |callback_name, method_name|
+          add_rails_macro_option_methods(node)
+
+          on_rails_callback(node) do |callback_name, method_name|
             if rails_callback?(callback_name.to_s) && @methods[method_name]
               @callback_methods << @methods[method_name]
+            end
+          end
+        end
+
+        def add_rails_macro_option_methods(node)
+          on_rails_macro_options(node) do |options|
+            options.pairs.each do |pair|
+              on_rails_macro_option_reference(pair) do |reference|
+                next if reference.nil?
+
+                method_names = reference.is_a?(Symbol) ? [reference] : method_calls(reference)
+                method_names.each do |method_name|
+                  @callback_methods << @methods[method_name] if @methods[method_name]
+                end
+              end
             end
           end
         end

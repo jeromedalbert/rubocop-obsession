@@ -94,7 +94,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
       end
     end
 
-    context 'when callback methods are not ordered from top to bottom' do
+    context 'when Rails callback methods are not ordered from top to bottom' do
       it 'registers an offense' do
         expect_offense(<<~RUBY)
           class Foo
@@ -133,6 +133,51 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
       end
     end
 
+    context 'when methods are referenced by Rails macro options' do
+      it 'orders those methods from top to bottom, before their callbacks if any' do
+        expect_offense(<<~RUBY)
+          class Foo
+            rescue_from StandardError, with: :method_a
+            validates :my_attribute, presence: true, if: -> { method_b? }
+            validate :method_d, if: :method_c?
+            before_save :method_e
+            before_save -> { method_g }, unless: :method_f?
+
+            private
+
+            def method_g; end
+            def method_f?; end
+            def method_e; end
+            def method_d; end
+            def method_c?; end
+            def method_b?; end
+            def method_a; end
+            ^^^^^^^^^^^^^^^^^ Method `method_a` should appear below `private`.
+          end
+        RUBY
+
+        expect_correction(<<~RUBY)
+          class Foo
+            rescue_from StandardError, with: :method_a
+            validates :my_attribute, presence: true, if: -> { method_b? }
+            validate :method_d, if: :method_c?
+            before_save :method_e
+            before_save -> { method_g }, unless: :method_f?
+
+            private
+
+            def method_a; end
+            def method_b?; end
+            def method_c?; end
+            def method_d; end
+            def method_e; end
+            def method_f?; end
+            def method_g; end
+          end
+        RUBY
+      end
+    end
+
     context 'when module private methods are not ordered from top to bottom' do
       it 'registers an offense' do
         expect_offense(<<~RUBY)
@@ -164,7 +209,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
       end
     end
 
-    context 'when module callback methods are not ordered from top to bottom' do
+    context 'when module Rails callback methods are not ordered from top to bottom' do
       it 'registers an offense' do
         expect_offense(<<~RUBY)
           module Foo

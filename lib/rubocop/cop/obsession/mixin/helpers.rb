@@ -34,6 +34,13 @@ module RuboCop
           )
         end
 
+        def rails_macro?(macro)
+          macro = macro.to_s
+          return true if rails_callback?(macro)
+
+          %w[validates rescue_from].include?(macro)
+        end
+
         def verb?(string)
           short_string = string[2..] if string.start_with?('re')
 

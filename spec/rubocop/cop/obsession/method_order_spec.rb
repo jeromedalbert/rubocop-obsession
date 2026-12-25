@@ -94,19 +94,46 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
       end
     end
 
-    context 'when Rails callback methods are not ordered from top to bottom' do
-      it 'registers an offense' do
+    context 'when methods are referenced by macros' do
+      it 'orders those methods from top to bottom' do
         expect_offense(<<~RUBY)
           class Foo
             before_validation :method_a
             after_save -> { method_b }
-
-            def my_public_method
-              method_c
-            end
+            rescue_from StandardError, with: :method_c
+            validates :my_attribute, presence: true, if: -> { method_d }
+            validate :method_f, if: :method_e
+            before_save :method_g
+            before_save -> { method_i }, unless: :method_h
+            has_many :items, after_add: [:method_j, :method_k]
+            accepts_nested_attributes_for :items, reject_if: :method_l, limit: :method_m
+            custom_declaration settings: { handler: :method_n }
+            belongs_to :owner, default: -> { method_o }
+            queue_as { method_p }
+            helper_method :method_q
+            validates :my_attribute, numericality: { greater_than: :method_r }
+            rate_limit to: 10, within: 3.minutes, with: :method_s
+            field :method_t
 
             private
 
+            def method_t; end
+            def method_s; end
+            def method_r; end
+            def method_q; end
+            def method_p; end
+            def method_o; end
+            def method_n; end
+            def method_m; end
+            def method_l; end
+            def method_k; end
+            def method_j; end
+            def method_i; end
+            def method_h; end
+            def method_g; end
+            def method_f; end
+            def method_e; end
+            def method_d; end
             def method_c; end
             def method_b; end
             def method_a; end
@@ -118,64 +145,69 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
           class Foo
             before_validation :method_a
             after_save -> { method_b }
-
-            def my_public_method
-              method_c
-            end
+            rescue_from StandardError, with: :method_c
+            validates :my_attribute, presence: true, if: -> { method_d }
+            validate :method_f, if: :method_e
+            before_save :method_g
+            before_save -> { method_i }, unless: :method_h
+            has_many :items, after_add: [:method_j, :method_k]
+            accepts_nested_attributes_for :items, reject_if: :method_l, limit: :method_m
+            custom_declaration settings: { handler: :method_n }
+            belongs_to :owner, default: -> { method_o }
+            queue_as { method_p }
+            helper_method :method_q
+            validates :my_attribute, numericality: { greater_than: :method_r }
+            rate_limit to: 10, within: 3.minutes, with: :method_s
+            field :method_t
 
             private
 
             def method_a; end
             def method_b; end
             def method_c; end
+            def method_d; end
+            def method_e; end
+            def method_f; end
+            def method_g; end
+            def method_h; end
+            def method_i; end
+            def method_j; end
+            def method_k; end
+            def method_l; end
+            def method_m; end
+            def method_n; end
+            def method_o; end
+            def method_p; end
+            def method_q; end
+            def method_r; end
+            def method_s; end
+            def method_t; end
           end
         RUBY
       end
     end
 
-    context 'when methods are referenced by Rails macro options' do
-      it 'orders those methods from top to bottom, before their callbacks if any' do
-        expect_offense(<<~RUBY)
-          class Foo
-            rescue_from StandardError, with: :method_a
-            validates :my_attribute, presence: true, if: -> { method_b? }
-            validate :method_d, if: :method_c?
-            before_save :method_e
-            before_save -> { method_g }, unless: :method_f?
+    it 'ignores macros whose options are not considered referenced methods' do
+      expect_no_offenses(<<~RUBY)
+        class Foo
+          define_model_callbacks :save
+          alias_method :save_alias, :save
+          alias_attribute :save_alias, :save
+          alias save_alias save
+          attr_reader :save
+          attr_writer :save
+          attr_accessor :save
+          delegate :save, to: :save
+          caches_action :save, if: :save
+          validate :callback, on: :save
+          before_action :callback, only: :save
 
-            private
+          private
 
-            def method_g; end
-            def method_f?; end
-            def method_e; end
-            def method_d; end
-            def method_c?; end
-            def method_b?; end
-            def method_a; end
-            ^^^^^^^^^^^^^^^^^ Method `method_a` should appear below `private`.
-          end
-        RUBY
-
-        expect_correction(<<~RUBY)
-          class Foo
-            rescue_from StandardError, with: :method_a
-            validates :my_attribute, presence: true, if: -> { method_b? }
-            validate :method_d, if: :method_c?
-            before_save :method_e
-            before_save -> { method_g }, unless: :method_f?
-
-            private
-
-            def method_a; end
-            def method_b?; end
-            def method_c?; end
-            def method_d; end
-            def method_e; end
-            def method_f?; end
-            def method_g; end
-          end
-        RUBY
-      end
+          def callback; end
+          def save; end
+        end
+      RUBY
     end
 
     context 'when module private methods are not ordered from top to bottom' do
@@ -209,7 +241,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
       end
     end
 
-    context 'when module Rails callback methods are not ordered from top to bottom' do
+    context 'when module macro methods are not ordered from top to bottom' do
       it 'registers an offense' do
         expect_offense(<<~RUBY)
           module Foo
@@ -377,7 +409,7 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
     end
 
     context 'when a private caller method is not called anywhere' do
-      it 'orders the caller before its callees' do
+      it 'orders that caller method before its callees' do
         expect_offense(<<~RUBY)
           class Foo
             def perform

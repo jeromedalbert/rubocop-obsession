@@ -9,9 +9,7 @@ module RuboCop
       # Note 1: the order of public methods is not enforced. They can be
       # defined in any order the developer wants, like by order of importance.
       # This is because public methods are usually called outside of the class
-      # and often not called within the class at all. If possible though,
-      # developers should still try to order their public methods when it makes
-      # sense.
+      # and often not called within the class at all.
       #
       # Note 2: for top to bottom styles, method order cannot be computed for
       # methods called by `send`, metaprogramming, private methods called by
@@ -164,20 +162,27 @@ module RuboCop
         extend AutoCorrector
 
         MSG = 'Method `%<after>s` should appear below `%<previous>s`.'
+        IGNORED_MACROS =
+          /
+          ^(
+            alias_.*|
+            attr_.*|
+            caches_action|
+            define_model_callbacks|
+            delegate
+          )$
+        /x
+        IGNORED_MACRO_OPTIONS = %i[only except on].freeze
 
         def_node_matcher :private_node?, <<~PATTERN
           (send nil? {:private :protected})
         PATTERN
 
-        def_node_matcher :on_rails_callback, <<~PATTERN
-          (send
-            _ $_
-            {
-              (sym $_)
-              (block (send nil? :lambda) _ (send nil? $_ ...))
-            }
-            ...
-          )
+        def_node_matcher :on_macro, <<~PATTERN
+          {
+            (send _ $_ $...)
+            (block (send _ $_ $...) ...)
+          }
         PATTERN
 
         def_node_matcher :on_rails_included, <<~PATTERN
@@ -185,17 +190,6 @@ module RuboCop
             (block (send nil? :included) _ $_)
             (defs self :included _ $_)
           }
-        PATTERN
-
-        def_node_matcher :on_rails_macro_options, <<~PATTERN
-          (send nil? #rails_macro? ... $(hash <(pair (sym {:if :unless :with}) ...) ...>))
-        PATTERN
-
-        def_node_matcher :on_rails_macro_option_reference, <<~PATTERN
-          (pair (sym {:if :unless :with}) {
-            (sym $_)
-            (block (send nil? :lambda) _ $_)
-          })
         PATTERN
 
         def_node_search :method_calls, <<~PATTERN
@@ -270,7 +264,7 @@ module RuboCop
             return
           end
 
-          build_callback_methods
+          build_macro_methods
           build_called_methods
           build_method_call_tree
           @ordered_private_methods = top_to_bottom_ordered_private_methods(@method_call_tree)
@@ -285,38 +279,44 @@ module RuboCop
             .sort
         end
 
-        def build_callback_methods
-          @callback_methods = []
+        def build_macro_methods
+          @macro_methods = []
 
           class_body_children.each do |node|
-            add_callback_methods(node)
+            add_macro_methods(node)
 
-            on_rails_included(node) { |body| body&.each_node { |node| add_callback_methods(node) } }
+            on_rails_included(node) { |body| body&.each_node { |node| add_macro_methods(node) } }
           end
         end
 
-        def add_callback_methods(node)
-          add_rails_macro_option_methods(node)
+        def add_macro_methods(node)
+          on_macro(node) do |macro_name, macro_args|
+            next if IGNORED_MACROS.match?(macro_name)
+            next if macro_name == :included
 
-          on_rails_callback(node) do |callback_name, method_name|
-            if rails_callback?(callback_name.to_s) && @methods[method_name]
-              @callback_methods << @methods[method_name]
-            end
+            hash_args, positional_args = macro_args.partition(&:hash_type?)
+            macro_args = hash_args + positional_args
+            macro_args << node if node.block_type?
+
+            referenced_methods =
+              macro_args
+                .flat_map { |macro_arg| referenced_method_names(macro_arg) }
+                .filter_map { |method_name| @methods[method_name] }
+            @macro_methods.concat(referenced_methods)
           end
         end
 
-        def add_rails_macro_option_methods(node)
-          on_rails_macro_options(node) do |options|
-            options.pairs.each do |pair|
-              on_rails_macro_option_reference(pair) do |reference|
-                next if reference.nil?
-
-                method_names = reference.is_a?(Symbol) ? [reference] : method_calls(reference)
-                method_names.each do |method_name|
-                  @callback_methods << @methods[method_name] if @methods[method_name]
-                end
-              end
-            end
+        def referenced_method_names(node)
+          case node.type
+          when :sym
+            [node.value]
+          when :pair
+            return [] if node.key.sym_type? && IGNORED_MACRO_OPTIONS.include?(node.key.value)
+            referenced_method_names(node.value)
+          when :block
+            node.body ? method_calls(node.body).to_a : []
+          else
+            node.child_nodes.flat_map { |child| referenced_method_names(child) }
           end
         end
 
@@ -330,7 +330,7 @@ module RuboCop
         end
 
         def build_method_call_tree
-          methods = (@callback_methods + root_methods).uniq
+          methods = (@macro_methods + root_methods).uniq
 
           @method_call_tree =
             Node.new(value: nil, children: methods.map { |method| method_call_tree(method) })

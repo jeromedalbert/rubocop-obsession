@@ -2,14 +2,7 @@ describe RuboCop::Cop::Obsession::Rspec::EmptyLineAfterFinalLet, :config do
   let(:other_cops) do
     {
       'RSpec' => {
-        'Language' => {
-          'ExampleGroups' => {
-            'Regular' => %w[describe context],
-            'Focused' => [],
-            'Skipped' => []
-          },
-          'Helpers' => %w[let]
-        }
+        'Language' => RuboCop::ConfigLoader.default_configuration['RSpec']['Language']
       }
     }
   end

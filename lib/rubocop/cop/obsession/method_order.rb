@@ -332,20 +332,26 @@ module RuboCop
         def build_method_call_tree
           methods = (@macro_methods + root_methods).uniq
 
-          @method_call_tree =
-            Node.new(value: nil, children: methods.map { |method| method_call_tree(method) })
+          call_trees = methods.map { |method| method_call_tree(method) }
+          call_trees = group_entrypoint_trees_first(call_trees) if style == :step_down
+
+          @method_call_tree = Node.new(value: nil, children: call_trees)
         end
 
         def root_methods
           all_called_methods = @called_methods.values.flatten.uniq
 
           @methods.values.select do |method|
-            unorderable_method = ignore_visibility?(node_visibility(method))
+            unorderable_method = unorderable_method?(method)
             uncalled_caller_method =
               !all_called_methods.include?(method) && @called_methods[method].any?
 
             unorderable_method || uncalled_caller_method
           end
+        end
+
+        def unorderable_method?(method)
+          ignore_visibility?(node_visibility(method))
         end
 
         def method_call_tree(method_node, seen_method_calls = Set.new)
@@ -362,6 +368,17 @@ module RuboCop
           Node.new(value: method_node, children: children)
         end
 
+        # Fixes an ordering issue with the step_down style and public methods
+        # sharing a private method call chain. See ref-1.
+        def group_entrypoint_trees_first(call_trees)
+          entrypoint_trees, other_trees =
+            call_trees.partition do |tree|
+              unorderable_method?(tree.value) || @macro_methods.include?(tree.value)
+            end
+
+          [Node.new(value: nil, children: entrypoint_trees), *other_trees]
+        end
+
         def top_to_bottom_ordered_private_methods(node)
           ast_node = node.value
           method_name = should_ignore?(ast_node) ? nil : ast_node.method_name
@@ -369,7 +386,7 @@ module RuboCop
             node.children.flat_map { |child| top_to_bottom_ordered_private_methods(child) }
 
           if style == :step_down
-            common_methods = next_names.tally.select { |_, size| size > 1 }.keys
+            common_methods = next_names.tally.select { |_, count| count >= 2 }.keys
             next_names = next_names - common_methods + common_methods
           end
 
@@ -377,7 +394,7 @@ module RuboCop
         end
 
         def should_ignore?(ast_node)
-          ast_node.nil? || ignore_visibility?(node_visibility(ast_node))
+          ast_node.nil? || unorderable_method?(ast_node)
         end
 
         def build_private_methods

@@ -493,7 +493,32 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
 
             def method_a; method_c; end
             def method_b; method_c; end
-            def method_c; end
+            def method_c; method_d; end
+            def method_d; end
+          end
+        RUBY
+      end
+    end
+
+    # ref-1
+    context 'when public methods share a private method' do
+      it 'keeps the private method call chain before unrelated private callers' do
+        expect_no_offenses(<<~RUBY)
+          class Foo
+            def one
+              method_a
+            end
+
+            def two
+              method_a
+            end
+
+            private
+
+            def method_a; method_b; end
+            def method_b; end
+            def unrelated; other; end
+            def other; end
           end
         RUBY
       end

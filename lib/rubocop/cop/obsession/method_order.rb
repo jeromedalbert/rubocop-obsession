@@ -161,7 +161,7 @@ module RuboCop
         include VisibilityHelp
         extend AutoCorrector
 
-        MSG = 'Method `%<after>s` should appear below `%<previous>s`.'
+        MSG = 'Method `%<current>s` should appear below `%<previous>s`.'
         IGNORED_MACROS =
           /
           ^(
@@ -169,7 +169,8 @@ module RuboCop
             attr_.*|
             caches_action|
             define_model_callbacks|
-            delegate
+            delegate|
+            private
           )$
         /x
         IGNORED_MACRO_OPTIONS = %i[only except on].freeze
@@ -207,7 +208,7 @@ module RuboCop
 
         def on_class(class_node)
           @class_node = class_node
-          find_private_node || return
+          validate_private_section || return
           build_methods || return
 
           build_ordered_private_methods
@@ -222,29 +223,18 @@ module RuboCop
 
         private
 
-        def find_private_node
-          private_nodes = class_body_children.select { |node| private_node?(node) }
-          return nil if private_nodes.empty?
+        def validate_private_section
+          private_sections =
+            class_body_children.select { |node| private_node?(node) }.map(&:method_name)
 
-          visibilities = private_nodes.map(&:method_name)
-          @ignore_protected = visibilities.include?(:protected) && visibilities.include?(:private)
+          @ignore_protected =
+            private_sections.include?(:protected) && private_sections.include?(:private)
 
-          @private_node = private_nodes.find { |node| !ignore_visibility?(node.method_name) }
+          private_sections.any?
         end
 
         def class_body_children
           @class_node.body&.children || []
-        end
-
-        def ignore_visibility?(visibility)
-          case visibility
-          when :public
-            true
-          when :protected
-            @ignore_protected
-          when :private
-            false
-          end
         end
 
         def build_methods
@@ -274,9 +264,22 @@ module RuboCop
           @methods
             .values
             .uniq
-            .reject { |method| ignore_visibility?(node_visibility(method)) }
+            .reject { |method| unorderable_method?(method) }
             .map(&:method_name)
             .sort
+        end
+
+        def unorderable_method?(method)
+          section_visibility = find_visibility_start(method)&.method_name || :public
+
+          case section_visibility
+          when :public
+            true
+          when :protected
+            @ignore_protected
+          when :private
+            false
+          end
         end
 
         def build_macro_methods
@@ -350,10 +353,6 @@ module RuboCop
           end
         end
 
-        def unorderable_method?(method)
-          ignore_visibility?(node_visibility(method))
-        end
-
         def method_call_tree(method_node, seen_method_calls = Set.new)
           method_name = method_node.method_name
           return nil if seen_method_calls.include?(method_name)
@@ -403,56 +402,62 @@ module RuboCop
 
         def verify_private_methods_order
           @ordered_private_methods.each_with_index do |ordered_method, ordered_index|
-            index = @private_methods.index(ordered_method)
+            actual_method = @private_methods[ordered_index]
 
-            add_method_offense(ordered_method, ordered_index) && return if index != ordered_index
+            if actual_method != ordered_method
+              add_method_offense(ordered_method, actual_method)
+              return
+            end
           end
         end
 
-        def add_method_offense(method_name, method_index)
-          method = @methods[method_name]
-          previous_method =
-            if method_index > 0
-              previous_method_name = @ordered_private_methods[method_index - 1]
-              @methods[previous_method_name]
+        def add_method_offense(method_name_to_move, destination_method_name)
+          method_to_move = @methods[method_name_to_move]
+          destination_method = @methods[destination_method_name]
+          previous_node = method_start_with_signature(destination_method).left_sibling
+          previous_name =
+            if previous_node.respond_to?(:method_name)
+              previous_node.method_name
             else
-              @private_node
+              previous_node.source
             end
 
-          message = format(MSG, previous: previous_method.method_name, after: method_name)
+          message = format(MSG, current: method_name_to_move, previous: previous_name)
 
-          add_offense(method, message: message) do |corrector|
-            autocorrect(corrector, method, previous_method)
+          add_offense(method_to_move, message: message) do |corrector|
+            autocorrect(corrector, method_to_move, previous_node)
           end
         end
 
-        def autocorrect(corrector, method, previous_method)
-          previous_method_range = source_range_with_comment(previous_method)
-          if buffer.source[previous_method_range.end_pos + 1] == "\n"
-            previous_method_range = previous_method_range.adjust(end_pos: 1)
-          end
-
-          method_range = source_range_with_signature(method)
-          if buffer.source[method_range.begin_pos - 1] == "\n"
-            method_range = method_range.adjust(end_pos: 1)
-          end
-
-          corrector.insert_after(previous_method_range, method_range.source)
-          corrector.remove(method_range)
-        end
-
-        def source_range_with_signature(method)
+        def method_start_with_signature(method)
           previous_node = method.left_sibling
-          begin_node = sorbet_signature?(previous_node) ? previous_node : method
-
-          begin_pos = begin_pos_with_comment(begin_node)
-          end_pos = end_position_for(method)
-
-          Parser::Source::Range.new(buffer, begin_pos, end_pos)
+          sorbet_signature?(previous_node) ? previous_node : method
         end
 
         def sorbet_signature?(node)
           node.block_type? && node.method_name == :sig
+        end
+
+        def autocorrect(corrector, method_to_move, previous_node)
+          previous_node_range = source_range_with_comment(previous_node)
+          if buffer.source[previous_node_range.end_pos + 1] == "\n"
+            previous_node_range = previous_node_range.adjust(end_pos: 1)
+          end
+
+          method_to_move_range = source_range_with_signature(method_to_move)
+          if buffer.source[method_to_move_range.begin_pos - 1] == "\n"
+            method_to_move_range = method_to_move_range.adjust(end_pos: 1)
+          end
+
+          corrector.insert_after(previous_node_range, method_to_move_range.source)
+          corrector.remove(method_to_move_range)
+        end
+
+        def source_range_with_signature(method)
+          begin_pos = begin_pos_with_comment(method_start_with_signature(method))
+          end_pos = end_position_for(method)
+
+          Parser::Source::Range.new(buffer, begin_pos, end_pos)
         end
       end
     end

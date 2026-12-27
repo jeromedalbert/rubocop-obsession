@@ -440,6 +440,96 @@ describe RuboCop::Cop::Obsession::MethodOrder, :config do
         RUBY
       end
     end
+
+    it 'only checks the private section and ignores `private :method` syntax' do
+      expect_no_offenses(<<~RUBY)
+        class Foo
+          def perform
+            method_a
+          end
+
+          def should_not_be_ordered
+            method_b
+          end
+          private :should_not_be_ordered
+
+          private
+
+          def method_a; end
+          def method_b; end
+        end
+      RUBY
+    end
+
+    context 'when private is followed by attr_reader' do
+      it 'orders the first private method below attr_reader, not private' do
+        expect_offense(<<~RUBY)
+          class Foo
+            def perform
+              method_a
+              method_b
+            end
+
+            private
+
+            attr_reader :value
+
+            def method_b; end
+            def method_a; end
+            ^^^^^^^^^^^^^^^^^ Method `method_a` should appear below `attr_reader`.
+          end
+        RUBY
+
+        expect_correction(<<~RUBY)
+          class Foo
+            def perform
+              method_a
+              method_b
+            end
+
+            private
+
+            attr_reader :value
+
+            def method_a; end
+            def method_b; end
+          end
+        RUBY
+      end
+    end
+
+    it 'orders a caller method directly above its callee' do
+      expect_offense(<<~RUBY)
+        class Foo
+          def perform
+            method_a
+          end
+
+          private
+
+          def method_a; end
+          def unrelated; end
+          def method_c; end
+          def method_b; method_c; end
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Method `method_b` should appear below `unrelated`.
+        end
+      RUBY
+
+      expect_correction(<<~RUBY)
+        class Foo
+          def perform
+            method_a
+          end
+
+          private
+
+          def method_a; end
+          def unrelated; end
+          def method_b; method_c; end
+          def method_c; end
+        end
+      RUBY
+    end
   end
 
   context 'when enforced style is step_down' do
